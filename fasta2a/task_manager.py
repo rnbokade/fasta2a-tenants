@@ -80,6 +80,7 @@ from .schema import (
     SetTaskPushNotificationResponse,
     StreamMessageRequest,
     StreamMessageResponse,
+    TaskCancelParams,
     TaskNotFoundError,
     TaskSendParams,
 )
@@ -112,15 +113,20 @@ class TaskManager:
         await self._aexit_stack.__aexit__(exc_type, exc_value, traceback)
         self._aexit_stack = None
 
-    async def send_message(self, request: SendMessageRequest) -> SendMessageResponse:
+    async def send_message(self, agent_id: str, request: SendMessageRequest) -> SendMessageResponse:
         """Send a message using the A2A v0.3.0 protocol."""
         request_id = request['id']
         message = request['params']['message']
         context_id = message.get('context_id', str(uuid.uuid4()))
 
-        task = await self.storage.submit_task(context_id, message)
+        task = await self.storage.submit_task(agent_id, context_id, message)
 
-        broker_params: TaskSendParams = {'id': task['id'], 'context_id': context_id, 'message': message}
+        broker_params: TaskSendParams = {
+            'agent_id': agent_id,
+            'id': task['id'],
+            'context_id': context_id,
+            'message': message,
+        }
         config = request['params'].get('configuration', {})
         history_length = config.get('history_length')
         if history_length is not None:
@@ -129,14 +135,14 @@ class TaskManager:
         await self.broker.run_task(broker_params)
         return SendMessageResponse(jsonrpc='2.0', id=request_id, result=task)
 
-    async def get_task(self, request: GetTaskRequest) -> GetTaskResponse:
+    async def get_task(self, agent_id: str, request: GetTaskRequest) -> GetTaskResponse:
         """Get a task, and return it to the client.
 
         No further actions are needed here.
         """
         task_id = request['params']['id']
         history_length = request['params'].get('history_length')
-        task = await self.storage.load_task(task_id, history_length)
+        task = await self.storage.load_task(agent_id, task_id, history_length)
         if task is None:
             return GetTaskResponse(
                 jsonrpc='2.0',
@@ -145,9 +151,16 @@ class TaskManager:
             )
         return GetTaskResponse(jsonrpc='2.0', id=request['id'], result=task)
 
-    async def cancel_task(self, request: CancelTaskRequest) -> CancelTaskResponse:
-        await self.broker.cancel_task(request['params'])
-        task = await self.storage.load_task(request['params']['id'])
+    async def cancel_task(self, agent_id: str, request: CancelTaskRequest) -> CancelTaskResponse:
+        cancel_params: TaskCancelParams = {
+            'agent_id': agent_id,
+            'id': request['params']['id'],
+        }
+        if 'metadata' in request['params']:
+            cancel_params['metadata'] = request['params']['metadata']
+
+        await self.broker.cancel_task(cancel_params)
+        task = await self.storage.load_task(agent_id, request['params']['id'])
         if task is None:
             return CancelTaskResponse(
                 jsonrpc='2.0',
@@ -156,19 +169,19 @@ class TaskManager:
             )
         return CancelTaskResponse(jsonrpc='2.0', id=request['id'], result=task)
 
-    async def stream_message(self, request: StreamMessageRequest) -> StreamMessageResponse:
+    async def stream_message(self, agent_id: str, request: StreamMessageRequest) -> StreamMessageResponse:
         """Stream messages using Server-Sent Events."""
         raise NotImplementedError('message/stream method is not implemented yet.')
 
     async def set_task_push_notification(
-        self, request: SetTaskPushNotificationRequest
+        self, agent_id: str, request: SetTaskPushNotificationRequest
     ) -> SetTaskPushNotificationResponse:
         raise NotImplementedError('SetTaskPushNotification is not implemented yet.')
 
     async def get_task_push_notification(
-        self, request: GetTaskPushNotificationRequest
+        self, agent_id: str, request: GetTaskPushNotificationRequest
     ) -> GetTaskPushNotificationResponse:
         raise NotImplementedError('GetTaskPushNotification is not implemented yet.')
 
-    async def resubscribe_task(self, request: ResubscribeTaskRequest) -> None:
+    async def resubscribe_task(self, agent_id: str, request: ResubscribeTaskRequest) -> None:
         raise NotImplementedError('Resubscribe is not implemented yet.')

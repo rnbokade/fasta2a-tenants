@@ -11,7 +11,7 @@ from opentelemetry.trace import Span, get_current_span, get_tracer
 from pydantic import Discriminator
 from typing_extensions import Self, TypedDict
 
-from .schema import TaskIdParams, TaskSendParams
+from .schema import TaskCancelParams, TaskSendParams
 
 tracer = get_tracer(__name__)
 
@@ -33,7 +33,7 @@ class Broker(ABC):
         raise NotImplementedError('send_run_task is not implemented yet.')
 
     @abstractmethod
-    async def cancel_task(self, params: TaskIdParams) -> None:
+    async def cancel_task(self, params: TaskCancelParams) -> None:
         """Cancel a task."""
         raise NotImplementedError('send_cancel_task is not implemented yet.')
 
@@ -65,7 +65,7 @@ class _TaskOperation(TypedDict, Generic[OperationT, ParamsT]):
 
 
 _RunTask = _TaskOperation[Literal['run'], TaskSendParams]
-_CancelTask = _TaskOperation[Literal['cancel'], TaskIdParams]
+_CancelTask = _TaskOperation[Literal['cancel'], TaskCancelParams]
 
 TaskOperation = Annotated['_RunTask | _CancelTask', Discriminator('operation')]
 
@@ -89,7 +89,7 @@ class InMemoryBroker(Broker):
     async def run_task(self, params: TaskSendParams) -> None:
         await self._write_stream.send(_RunTask(operation='run', params=params, _current_span=get_current_span()))
 
-    async def cancel_task(self, params: TaskIdParams) -> None:
+    async def cancel_task(self, params: TaskCancelParams) -> None:
         await self._write_stream.send(_CancelTask(operation='cancel', params=params, _current_span=get_current_span()))
 
     async def receive_task_operations(self) -> AsyncIterator[TaskOperation]:

@@ -23,19 +23,20 @@ class Storage(ABC, Generic[ContextT]):
     """
 
     @abstractmethod
-    async def load_task(self, task_id: str, history_length: int | None = None) -> Task | None:
+    async def load_task(self, agent_id: str, task_id: str, history_length: int | None = None) -> Task | None:
         """Load a task from storage.
 
         If the task is not found, return None.
         """
 
     @abstractmethod
-    async def submit_task(self, context_id: str, message: Message) -> Task:
+    async def submit_task(self, agent_id: str, context_id: str, message: Message) -> Task:
         """Submit a task to storage."""
 
     @abstractmethod
     async def update_task(
         self,
+        agent_id: str,
         task_id: str,
         state: TaskState,
         new_artifacts: list[Artifact] | None = None,
@@ -44,11 +45,11 @@ class Storage(ABC, Generic[ContextT]):
         """Update the state of a task. Appends artifacts and messages, if specified."""
 
     @abstractmethod
-    async def load_context(self, context_id: str) -> ContextT | None:
+    async def load_context(self, agent_id: str, context_id: str) -> ContextT | None:
         """Retrieve the stored context given the `context_id`."""
 
     @abstractmethod
-    async def update_context(self, context_id: str, context: ContextT) -> None:
+    async def update_context(self, agent_id: str, context_id: str, context: ContextT) -> None:
         """Updates the context for a `context_id`.
 
         Implementing agent can decide what to store in context.
@@ -59,28 +60,31 @@ class InMemoryStorage(Storage[ContextT]):
     """A storage to retrieve and save tasks in memory."""
 
     def __init__(self):
-        self.tasks: dict[str, Task] = {}
-        self.contexts: dict[str, ContextT] = {}
+        self.tasks: dict[str, dict[str, Task]] = {}
+        self.contexts: dict[str, dict[str, ContextT]] = {}
 
-    async def load_task(self, task_id: str, history_length: int | None = None) -> Task | None:
+    async def load_task(self, agent_id: str, task_id: str, history_length: int | None = None) -> Task | None:
         """Load a task from memory.
 
         Args:
+            agent_id: The id of the agent.
             task_id: The id of the task to load.
             history_length: The number of messages to return in the history.
 
         Returns:
             The task.
         """
-        if task_id not in self.tasks:
+        if agent_id not in self.tasks:
+            return None
+        if task_id not in self.tasks[agent_id]:
             return None
 
-        task = self.tasks[task_id]
+        task = self.tasks[agent_id][task_id]
         if history_length and 'history' in task:
             task['history'] = task['history'][-history_length:]
         return task
 
-    async def submit_task(self, context_id: str, message: Message) -> Task:
+    async def submit_task(self, agent_id: str, context_id: str, message: Message) -> Task:
         """Submit a task to storage."""
         # Generate a unique task ID
         task_id = str(uuid.uuid4())
@@ -91,19 +95,26 @@ class InMemoryStorage(Storage[ContextT]):
 
         task_status = TaskStatus(state='submitted', timestamp=datetime.now().isoformat())
         task = Task(id=task_id, context_id=context_id, kind='task', status=task_status, history=[message])
-        self.tasks[task_id] = task
+
+        if agent_id not in self.tasks:
+            self.tasks[agent_id] = {}
+        self.tasks[agent_id][task_id] = task
 
         return task
 
     async def update_task(
         self,
+        agent_id: str,
         task_id: str,
         state: TaskState,
         new_artifacts: list[Artifact] | None = None,
         new_messages: list[Message] | None = None,
     ) -> Task:
         """Update the state of a task."""
-        task = self.tasks[task_id]
+        if agent_id not in self.tasks or task_id not in self.tasks[agent_id]:
+            raise ValueError(f'Task {task_id} not found for agent {agent_id}')
+
+        task = self.tasks[agent_id][task_id]
         task['status'] = TaskStatus(state=state, timestamp=datetime.now().isoformat())
 
         if new_artifacts:
@@ -122,10 +133,14 @@ class InMemoryStorage(Storage[ContextT]):
 
         return task
 
-    async def update_context(self, context_id: str, context: ContextT) -> None:
+    async def update_context(self, agent_id: str, context_id: str, context: ContextT) -> None:
         """Updates the context given the `context_id`."""
-        self.contexts[context_id] = context
+        if agent_id not in self.contexts:
+            self.contexts[agent_id] = {}
+        self.contexts[agent_id][context_id] = context
 
-    async def load_context(self, context_id: str) -> ContextT | None:
+    async def load_context(self, agent_id: str, context_id: str) -> ContextT | None:
         """Retrieve the stored context given the `context_id`."""
-        return self.contexts.get(context_id)
+        if agent_id not in self.contexts:
+            return None
+        return self.contexts[agent_id].get(context_id)
