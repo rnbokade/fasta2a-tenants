@@ -590,6 +590,9 @@ class TaskSendParams(TypedDict):
     for broker/worker communication.
     """
 
+    agent_id: str
+    """The agent id."""
+
     id: str
     """The id of the task."""
 
@@ -604,6 +607,24 @@ class TaskSendParams(TypedDict):
 
     metadata: NotRequired[dict[str, Any]]
     """Extension metadata."""
+
+
+@pydantic.with_config({'alias_generator': to_camel})
+class TaskCancelParams(TypedDict):
+    """Internal parameters for task cancellation.
+
+    Note: This is not part of the A2A protocol - it's used internally
+    for broker/worker communication.
+    """
+
+    agent_id: str
+    """The agent id."""
+
+    id: str
+    """The unique identifier for the task."""
+
+    metadata: NotRequired[dict[str, Any]]
+    """Optional metadata associated with the request."""
 
 
 @pydantic.with_config({'alias_generator': to_camel})

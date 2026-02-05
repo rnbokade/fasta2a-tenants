@@ -14,7 +14,7 @@ from .storage import ContextT, Storage
 
 if TYPE_CHECKING:
     from .broker import Broker, TaskOperation
-    from .schema import Artifact, Message, TaskIdParams, TaskSendParams
+    from .schema import Artifact, Message, TaskCancelParams, TaskSendParams
 
 tracer = get_tracer(__name__)
 
@@ -54,13 +54,17 @@ class Worker(ABC, Generic[ContextT]):
                     else:
                         assert_never(task_operation)
         except Exception:
-            await self.storage.update_task(task_operation['params']['id'], state='failed')
+            await self.storage.update_task(
+                agent_id=task_operation['params']['agent_id'],
+                task_id=task_operation['params']['id'],
+                state='failed',
+            )
 
     @abstractmethod
     async def run_task(self, params: TaskSendParams) -> None: ...
 
     @abstractmethod
-    async def cancel_task(self, params: TaskIdParams) -> None: ...
+    async def cancel_task(self, params: TaskCancelParams) -> None: ...
 
     @abstractmethod
     def build_message_history(self, history: list[Message]) -> list[Any]: ...

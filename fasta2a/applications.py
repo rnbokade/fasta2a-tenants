@@ -1,7 +1,8 @@
 from __future__ import annotations as _annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from inspect import isawaitable
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ class FastA2A(Starlette):
         storage: Storage,
         broker: Broker,
         # Agent card
+        agent_card_getter: Callable[[str], Awaitable[AgentCard] | AgentCard] | None = None,
         name: str | None = None,
         url: str = 'http://localhost:8000',
         version: str = '1.0.0',
@@ -60,6 +62,7 @@ class FastA2A(Starlette):
             lifespan=lifespan,
         )
 
+        self.agent_card_getter = agent_card_getter
         self.name = name or 'My Agent'
         self.url = url
         self.version = version
@@ -76,12 +79,13 @@ class FastA2A(Starlette):
         # Setup
         self._agent_card_json_schema: bytes | None = None
         self.router.add_route(
-            '/.well-known/agent-card.json', self._agent_card_endpoint, methods=['HEAD', 'GET', 'OPTIONS']
+            '/{agent_id}/.well-known/agent-card.json', self._agent_card_endpoint, methods=['HEAD', 'GET', 'OPTIONS']
         )
-        self.router.add_route('/', self._agent_run_endpoint, methods=['POST'])
+        self.router.add_route('/{agent_id}/', self._agent_run_endpoint, methods=['POST'])
 
         if self.docs_url is not None:
-            self.router.add_route(self.docs_url, self._docs_endpoint, methods=['GET'])
+            docs_path = self.docs_url.lstrip('/')
+            self.router.add_route(f'/{{agent_id}}/{docs_path}', self._docs_endpoint, methods=['GET'])
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] == 'http' and not self.task_manager.is_running:
@@ -89,6 +93,16 @@ class FastA2A(Starlette):
         await super().__call__(scope, receive, send)
 
     async def _agent_card_endpoint(self, request: Request) -> Response:
+        agent_id = request.path_params['agent_id']
+
+        if self.agent_card_getter is not None:
+            result = self.agent_card_getter(agent_id)
+            if isawaitable(result):
+                agent_card = await result
+            else:
+                agent_card = result  # type: ignore
+            return Response(content=agent_card_ta.dump_json(agent_card, by_alias=True), media_type='application/json')
+
         if self._agent_card_json_schema is None:
             agent_card = AgentCard(
                 name=self.name,
@@ -126,15 +140,16 @@ class FastA2A(Starlette):
             2.3. The task "failed".
         3. The server will send a "working" on the first chunk on `tasks/pushNotification/get`.
         """
+        agent_id = request.path_params['agent_id']
         data = await request.body()
         a2a_request = a2a_request_ta.validate_json(data)
 
         if a2a_request['method'] == 'message/send':
-            jsonrpc_response = await self.task_manager.send_message(a2a_request)
+            jsonrpc_response = await self.task_manager.send_message(agent_id, a2a_request)
         elif a2a_request['method'] == 'tasks/get':
-            jsonrpc_response = await self.task_manager.get_task(a2a_request)
+            jsonrpc_response = await self.task_manager.get_task(agent_id, a2a_request)
         elif a2a_request['method'] == 'tasks/cancel':
-            jsonrpc_response = await self.task_manager.cancel_task(a2a_request)
+            jsonrpc_response = await self.task_manager.cancel_task(agent_id, a2a_request)
         else:
             raise NotImplementedError(f'Method {a2a_request["method"]} not implemented.')
         return Response(
